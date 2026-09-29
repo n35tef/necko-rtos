@@ -1,0 +1,3 @@
+[submodule "blackpill-project"]
+	path = blackpill-project
+	url = git@github.com:n35tef/blackpill-project.git
