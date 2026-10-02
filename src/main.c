@@ -10,6 +10,7 @@ task_profiler_t task0_profiler, task1_profiler, task2_profiler;
 void task0(void) {
     while (1) {
         task0_profiler++;
+        os_thread_yield();
     }
 }
 

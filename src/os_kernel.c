@@ -20,6 +20,7 @@ typedef struct tcb tcb_t;
 tcb_t tcbs[MAX_THREADS];
 tcb_t *current_tcb;
 uint32_t os_kernel_ticks;
+volatile uint32_t ticks_left = QUANTA_MS; // ticks remaining in the current thread's time slice
 
 int32_t tcb_stack[MAX_THREADS][STACK_SIZE];
 
@@ -27,7 +28,6 @@ int32_t tcb_stack[MAX_THREADS][STACK_SIZE];
 void __attribute__((naked)) PendSV_Handler(void)
 {
     __asm volatile(
-        "cpsid i \n"             // disable interrupts while switching
         "push {r4-r11} \n"       // save callee-saved regs on the current stack
         "ldr r0, =current_tcb \n" // r0 = &current_tcb
         "ldr r1, [r0] \n"        // r1 = current_tcb
@@ -36,7 +36,6 @@ void __attribute__((naked)) PendSV_Handler(void)
         "str r1, [r0] \n"        // current_tcb = next
         "ldr sp, [r1] \n"        // sp = next->stack_ptr
         "pop {r4-r11} \n"        // restore next thread's callee-saved regs
-        "cpsie i \n"             // re-enable interrupts
         "bx lr \n"               // exception return; hw unstacks r0-r3,r12,lr,pc,xPSR
     );
 }
@@ -47,9 +46,11 @@ void bsp_systick_callback(void)
         return;
     }
 
-    if (os_kernel_ticks++ % QUANTA_MS == 0) {
+    os_kernel_ticks++;
+    if (--ticks_left == 0) {
+        ticks_left = QUANTA_MS; // next thread starts with a full time slice
         //set pendsv to trigger context switch
-        SCB->ICSR |= SCB_ICSR_PENDSVSET;
+        SCB->ICSR = SCB_ICSR_PENDSVSET; // write-1-to-set; no read-modify-write (would re-pend PENDSTSET)
     }
 
 }
@@ -129,4 +130,12 @@ void os_kernel_launch()
     nvic_set_priority(IRQ_PENDSV, 15U);
     // interrupts are enabled by the "cpsie i" in os_scheduler_launch()
     os_scheduler_launch();
+}
+
+void os_thread_yield(void)
+{
+    ticks_left = QUANTA_MS; // next thread starts with a full time slice, not the remainder
+    SCB->ICSR = SCB_ICSR_PENDSVSET; // trigger PendSV for context switch
+    __DSB(); // make sure the write has completed
+    __ISB(); // PendSV is taken before yield returns
 }
